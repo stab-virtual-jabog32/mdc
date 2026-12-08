@@ -12,6 +12,7 @@ package.path = package.path .. ";" .. lfs.writedir() .. "Mods\\tech\\mdc\\?.lua"
 dofile(lfs.writedir() .. "Config\\mdc.lua")
 
 local http = require("socket.http")
+local card = dofile(lfs.writedir() .. "Mods\\tech\\mdc\\card.lua")
 
 local num_scripts = 15
 
@@ -42,11 +43,21 @@ local deleteScripts = function()
 	end
 end
 
+-- The download is turned into a data file by card.lua before it is written,
+-- so the kneeboard pages and the export only ever load plain data.
 local downloadToFile = function(url, path)
 	net.log("MDC - downloading " .. url .. " to " .. path)
+	local body, code = http.request(url)
+	local text, reason = nil, "the server answered with HTTP " .. tostring(code)
+	if code == 200 then
+		text, reason = card.toDataFile(body)
+	end
+	if not text then
+		net.log("MDC - download refused: " .. tostring(reason))
+		text = card.placeholder()
+	end
 	local outputFile = io.open(path, "w")
-	result, code, headers = http.request(url)
-	outputFile:write(result)
+	outputFile:write(text)
 	outputFile:close()
 end
 
