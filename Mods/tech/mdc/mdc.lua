@@ -30,13 +30,14 @@ function frame(top, left, bottom, right)
 	Add(frame)
 end
 
-function text(v_center, h_center, text, font)
+function text(v_center, h_center, text, font, scale)
+	local size = scale or 1
 	local txt = CreateElement "ceStringPoly"
 	txt.value = text
 	txt.material = font or FONT
 	txt.init_pos = { h_center, v_center }
 	txt.alignment = "CenterCenter"
-	txt.stringdefs = { 0.005, 0.0013, 0, 0 }
+	txt.stringdefs = { 0.005 * size, 0.0013 * size, 0, 0 }
 	txt.use_mipfilter = true
 	txt.h_clip_relation = h_clip_relations.COMPARE
 	txt.level = DEFAULT_LEVEL
@@ -55,7 +56,7 @@ function bg(top, left, bottom, right, color)
 	Add(background)
 end
 
-function multicell(top_row, left_column, bottom_row, right_column, txt, font, background)
+function multicell(top_row, left_column, bottom_row, right_column, txt, font, background, scale)
 	local top = (top_row/ROWS - 0.5) * -2 * HEIGHT * AREA
 	local bottom = ((bottom_row+1)/ROWS - 0.5) * -2 * HEIGHT * AREA
 	local left = (left_column/columns - 0.5) * 2 * WIDTH * AREA
@@ -70,7 +71,7 @@ function multicell(top_row, left_column, bottom_row, right_column, txt, font, ba
 	local v_center = (((bottom_row+top_row)/2+0.5)/ROWS - 0.5) * -2 * HEIGHT * AREA
 	local h_center = (((left_column+right_column)/2+0.5)/columns - 0.5) * 2 * WIDTH * AREA
 
-	text(v_center, h_center, txt, font)
+	text(v_center, h_center, txt, font, scale)
 end
 
 function multicellmultiline(top_row, left_column, bottom_row, right_column, txt, font, background)
@@ -151,6 +152,126 @@ function image(path, UL_X, UL_Y, W, H, tx_ULX, tx_ULY, tx_W, tx_H)
 	back.h_clip_relation = h_clip_relations.COMPARE
 	back.level = DEFAULT_LEVEL
 	Add(back)
+end
+
+-- The text is not clipped to its cell, so a preset name that is too wide for
+-- the NAME cell is drawn smaller, down to PRESET_NAME_MIN_SCALE. A name that
+-- does not fit even then is cut and ends in a dot.
+-- Widths are the advance widths of DejaVu Sans in 1/2048 em. The kneeboard
+-- font is the condensed cut, which is narrower by the same factor for every
+-- glyph, so the ratios hold. A NAME cell takes PRESET_NAME_WIDTH units at
+-- full size with a small margin; this was measured in game.
+local PRESET_NAME_WIDTH = 19500
+local PRESET_NAME_MIN_SCALE = 0.6
+local GLYPH_DEFAULT_WIDTH = 1300
+
+local GLYPH_WIDTH = {}
+for width, glyphs in pairs({
+	[563] = "'", [569] = "ijl", [604] = "IJ", [651] = " ,.", [690] = "/:;|",
+	[721] = "f", [739] = "-", [799] = "()[]", [803] = "t", [821] = "!",
+	[842] = "r", [940] = '"', [1024] = "*_`", [1067] = "s", [1075] = "z",
+	[1087] = "?", [1126] = "c", [1141] = "L", [1178] = "F", [1186] = "k",
+	[1212] = "vxy", [1235] = "P", [1251] = "TY", [1253] = "o", [1255] = "a",
+	[1260] = "e", [1294] = "E", [1298] = "hnu", [1300] = "bdgpqS",
+	[1303] = "0123456789${}", [1343] = "K", [1401] = "AV", [1403] = "XZ",
+	[1405] = "B", [1423] = "R", [1430] = "C", [1499] = "U", [1532] = "N",
+	[1540] = "H", [1577] = "D", [1587] = "G", [1597] = "&", [1612] = "OQ",
+	[1675] = "w", [1716] = "#+<=>^~", [1767] = "M", [1946] = "%",
+	[1995] = "m", [2025] = "W", [2048] = "@",
+}) do
+	for i = 1, #glyphs do
+		GLYPH_WIDTH[glyphs:sub(i, i)] = width
+	end
+end
+
+-- The width of the character that starts at position, and the position of
+-- the next character. A character outside ASCII takes the default width.
+local function glyphwidth(name, position)
+	local byte = name:byte(position)
+	local length = 1
+	if byte >= 240 then
+		length = 4
+	elseif byte >= 224 then
+		length = 3
+	elseif byte >= 192 then
+		length = 2
+	end
+	return GLYPH_WIDTH[name:sub(position, position + length - 1)] or GLYPH_DEFAULT_WIDTH, position + length
+end
+
+function presetname(name)
+	local width, position = 0, 1
+	while position <= #name do
+		local glyph
+		glyph, position = glyphwidth(name, position)
+		width = width + glyph
+	end
+	if width <= PRESET_NAME_WIDTH then
+		return name, 1
+	end
+	local scale = PRESET_NAME_WIDTH / width
+	if scale >= PRESET_NAME_MIN_SCALE then
+		return name, scale
+	end
+	-- Keep the first characters that fit at the smallest size, leaving room
+	-- for the dot, and never split a UTF-8 character.
+	local room = PRESET_NAME_WIDTH / PRESET_NAME_MIN_SCALE - GLYPH_WIDTH["."]
+	local used, cut = 0, 0
+	position = 1
+	while position <= #name do
+		local glyph, nextPosition = glyphwidth(name, position)
+		if used + glyph > room then
+			break
+		end
+		used = used + glyph
+		cut = nextPosition - 1
+		position = nextPosition
+	end
+	return (name:sub(1, cut):gsub("%s+$", "")) .. ".", PRESET_NAME_MIN_SCALE
+end
+
+-- The presets of the radios first to last of mdc.radio_presets, one block
+-- each: the radio's position, device and preset list as the title, then the
+-- presets by number, 1 to 10 on the left and 11 to 20 on the right, so a
+-- preset prints where the radio has it. Returns the next free row.
+-- A half of the 20 column grid is # (1 column), FREQ (3) and NAME (6).
+function radiopresets(row, first, last)
+	columns = 20
+	for index = first, last do
+		local radio = mdc.radio_presets[index]
+		if radio == nil then
+			break
+		end
+		headline(row, radio.position .. " - " .. radio.device .. " - " .. radio.list)
+		if #radio.presets == 0 then
+			multicell(row + 1, 0, row + 1, columns - 1, "No presets in list " .. radio.list)
+			row = row + 3
+		else
+			local byChannel = {}
+			for _, preset in ipairs(radio.presets) do
+				byChannel[preset.channel] = preset
+			end
+			for half = 0, 1 do
+				local left = half * 10
+				head(row + 1, left, "#")
+				multihead(row + 1, left + 1, row + 1, left + 3, "FREQ")
+				multihead(row + 1, left + 4, row + 1, left + 9, "NAME")
+			end
+			for line = 1, 10 do
+				for half = 0, 1 do
+					local left = half * 10
+					local number = line + half * 10
+					local preset = byChannel[number]
+					cell(row + 1 + line, left, number)
+					multicell(row + 1 + line, left + 1, row + 1 + line, left + 3, preset and preset.freq or "")
+					local name, scale = presetname(preset and preset.name or "")
+					multicell(row + 1 + line, left + 4, row + 1 + line, left + 9, name, nil, nil, scale)
+				end
+			end
+			row = row + 13
+		end
+	end
+	return row
 end
 
 function plate(path)
