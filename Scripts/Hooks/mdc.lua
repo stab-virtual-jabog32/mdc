@@ -14,23 +14,26 @@ dofile(lfs.writedir() .. "Config\\mdc.lua")
 local http = require("socket.http")
 local card = dofile(lfs.writedir() .. "Mods\\tech\\mdc\\card.lua")
 
-local num_scripts = 15
-
 -- The kneeboard pages in the order DCS shows them. 07b holds the presets of
 -- radios 3 and 4; "2-07b" sorts between "2-07" and "2-08".
 local pages = { "01", "02", "03", "04", "05", "06", "07", "07b", "08", "09", "10", "11", "12", "13", "14", "15" }
 
+-- The file a page is installed as in Saved Games\DCS\KNEEBOARD. DCS uses the
+-- file "1" as default page when opening KB for the first time. All kneeboard
+-- files in the same folder are sorted alphabetically. To let the other pages
+-- follow the first one, we have to prepend "2".
+local kneeboardFile = function(i, page)
+	if i == 1 then
+		return lfs.writedir() .. "KNEEBOARD\\1.lua"
+	end
+	return lfs.writedir() .. "KNEEBOARD\\2-" .. page .. ".lua"
+end
+
 local copyScripts = function()
 	net.log("MDC - Installing kneeboard scripts")
 	for i, page in ipairs(pages) do
-		-- DCS uses the file "1" as default page when opening KB for the first time.
-		-- All kneeboard files in the same folder are sorted alphabetically.
-		-- To let the other pages follow the first one, we have to prepend "2"
 		local inFilePath = lfs.writedir() .. "Mods\\tech\\mdc\\kneeboard\\" .. page .. ".lua"
-		local outFilePath = lfs.writedir() .. "KNEEBOARD\\2-" .. page .. ".lua"
-		if i == 1 then
-			outFilePath = lfs.writedir() .. "KNEEBOARD\\1.lua"
-		end
+		local outFilePath = kneeboardFile(i, page)
 		local inFile = io.open(inFilePath, "r")
 		local outFile = io.open(outFilePath, "w")
 		local content = inFile:read("*all")
@@ -40,10 +43,12 @@ local copyScripts = function()
 	end
 end
 
+-- Removes exactly the files copyScripts writes, and no other kneeboard page
+-- the pilot keeps in the same folder.
 local deleteScripts = function()
 	net.log("MDC - deleting kneeboard scripts")
-	for i = 1, num_scripts do
-		os.remove(lfs.writedir() .. "KNEEBOARD\\" .. i .. ".lua")
+	for i, page in ipairs(pages) do
+		os.remove(kneeboardFile(i, page))
 	end
 end
 
