@@ -70,8 +70,8 @@ local DEFAULT_WIDTH = 13
 local MIN_SCALE = 0.5
 local LIST_INDENT = 0.07
 local MARKER_GAP = 0.018
--- More than this does not fit the page even at MIN_SCALE. The rest is not
--- looked at, so a very long note cannot hold up the game.
+-- More than this does not fit the page even at MIN_SCALE, so the rest is not
+-- read.
 local MAX_CHARACTERS = 6000
 local TAB = "    "
 
