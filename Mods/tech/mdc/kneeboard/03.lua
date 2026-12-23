@@ -9,4 +9,9 @@ dofile(dataPath..'mdc.lua')
 headline(0, "NOTES")
 
 columns = 1
-multicellmultiline(1, 0, 29, 0, mdc.notes)
+if mdc.notes_lines then
+	formattednotes(1, 29, mdc.notes_lines, dofile(modPath..'notes.lua'))
+else
+	-- A server without formatted notes sends only the text.
+	multicellmultiline(1, 0, 29, 0, mdc.notes)
+end

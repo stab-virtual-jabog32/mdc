@@ -30,14 +30,31 @@ function frame(top, left, bottom, right)
 	Add(frame)
 end
 
-function text(v_center, h_center, text, font, scale)
+function line(left, right, height)
+	local line = CreateElement("ceMeshPoly")
+	line.material = BLACK
+	line.primitivetype = "lines"
+	line.vertices = {{ left, height }, { right, height }}
+	line.indices = { 0, 1 }
+	line.level = DEFAULT_LEVEL
+	line.h_clip_relation = h_clip_relations.COMPARE
+	line.blend_mode = blend_mode.IBM_REGULAR
+	line.use_mipfilter = true
+	Add(line)
+end
+
+function text(v_center, h_center, text, font, scale, alignment, stretch)
 	local size = scale or 1
 	local txt = CreateElement "ceStringPoly"
 	txt.value = text
 	txt.material = font or FONT
 	txt.init_pos = { h_center, v_center }
-	txt.alignment = "CenterCenter"
-	txt.stringdefs = { 0.005 * size, 0.0013 * size, 0, 0 }
+	txt.alignment = alignment or "CenterCenter"
+	local height, width = 1, 1
+	if stretch then
+		height, width = stretch.height, stretch.width
+	end
+	txt.stringdefs = { 0.005 * size * height, 0.0013 * size * width, 0, 0 }
 	txt.use_mipfilter = true
 	txt.h_clip_relation = h_clip_relations.COMPARE
 	txt.level = DEFAULT_LEVEL
@@ -90,6 +107,53 @@ function multicellmultiline(top_row, left_column, bottom_row, right_column, txt,
 	local h_center = (((left_column+right_column)/2+0.5)/columns - 0.5) * 2 * WIDTH * AREA
 
 	text(v_center, h_center, txt:gsub("\\([nt])", {n="\n", t="\t"}), font)
+end
+
+-- The oblique fonts of the notes. DCS has no file for them like for FONT, so
+-- they come from the font files it ships. DCS draws such a font narrower,
+-- taller, lower and further right than FONT at the same size. These factors,
+-- measured in game, give it the size of FONT and BOLD_FONT; rise lifts it to
+-- their line and back moves it to the left, to where the text should start.
+local OBLIQUE = { ttf = "DejaVuLGCSansCondensed-Oblique.ttf", height = 0.77, width = 3.155, rise = 0.004, back = 0.0144 }
+local BOLD_OBLIQUE = { ttf = "DejaVuLGCSansCondensed-BoldOblique.ttf", height = 0.77, width = 2.815, rise = 0.004, back = 0.0144 }
+
+local function obliquefont(style)
+	return MakeFont({ class = "ceUITTF", ttf = style.ttf, size = 17 }, { 0, 0, 0, 255 })
+end
+
+-- How far the line of underlined text runs below the middle of its row.
+local UNDERLINE_OFFSET = 0.0265
+local NOTES_MARGIN = 0.03
+
+-- The notes from the top left of a box over the full page width. lines is
+-- mdc.notes_lines, layout is the function of notes.lua.
+function formattednotes(top_row, bottom_row, lines, layout)
+	local top = (top_row/ROWS - 0.5) * -2 * HEIGHT * AREA
+	local bottom = ((bottom_row+1)/ROWS - 0.5) * -2 * HEIGHT * AREA
+	local left = -WIDTH * AREA
+	local right = WIDTH * AREA
+	frame(top, left, bottom, right)
+
+	local italic = obliquefont(OBLIQUE)
+	local bold_italic = obliquefont(BOLD_OBLIQUE)
+	local pieces, scale = layout(lines, right - left - 2 * NOTES_MARGIN, bottom_row - top_row + 1)
+	local row_height = 2 * HEIGHT * AREA / ROWS * scale
+	for _, piece in ipairs(pieces) do
+		local middle = top - (piece.row + 0.5) * row_height
+		local start = left + NOTES_MARGIN
+		local font, stretch, rise, back = piece.bold and BOLD_FONT or FONT, nil, 0, 0
+		if piece.italic then
+			font = piece.bold and bold_italic or italic
+			stretch = piece.bold and BOLD_OBLIQUE or OBLIQUE
+			rise, back = stretch.rise * scale, stretch.back * scale
+		end
+		if piece.text ~= "" then
+			text(middle + rise, start + piece.textX - back, piece.text, font, scale, "LeftCenter", stretch)
+		end
+		if piece.underline then
+			line(start + piece.x, start + piece.x + piece.width, middle - UNDERLINE_OFFSET * scale)
+		end
+	end
 end
 
 function cell(row, column, text, font, background)
