@@ -69,6 +69,10 @@ local BOLD_UNIT = 0.0026 * 0.88
 local DEFAULT_WIDTH = 13
 local MIN_SCALE = 0.5
 local LIST_INDENT = 0.07
+local MARKER_GAP = 0.018
+-- More than this does not fit the page even at MIN_SCALE. The rest is not
+-- looked at, so a very long note cannot hold up the game.
+local MAX_CHARACTERS = 6000
 local TAB = "    "
 
 local function widths(groups, unit)
@@ -83,19 +87,50 @@ end
 
 local WIDTHS = { [false] = widths(REGULAR, REGULAR_UNIT), [true] = widths(BOLD, BOLD_UNIT) }
 
--- One entry per character of a line: the character, its style and its width.
-local function characters(runs)
+-- One entry per character of a line, at most limit: the character, its style
+-- and its width. The second result says whether something was left out.
+local function characters(runs, limit)
 	local result = {}
 	for _, run in ipairs(runs) do
 		local bold, italic, underline = run.bold == true, run.italic == true, run.underline == true
-		for glyph in run.text:gsub("\t", TAB):gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+		-- A character has at most four bytes.
+		for glyph in run.text:sub(1, 4 * limit + 4):gsub("\t", TAB):gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+			if #result >= limit then
+				return result, true
+			end
 			result[#result + 1] = {
 				glyph = glyph, bold = bold, italic = italic, underline = underline,
 				width = WIDTHS[bold][glyph] or WIDTHS[bold].default,
 			}
 		end
 	end
-	return result
+	return result, false
+end
+
+-- The lines as characters, the indent of list lines, and whether the note was
+-- cut. The indent fits the widest marker, so 9. and 10. stand in one column.
+local function read(lines, max_lines)
+	local result, indent, left = {}, LIST_INDENT, MAX_CHARACTERS
+	for i, line in ipairs(lines) do
+		if i > max_lines or left <= 0 then
+			return result, indent, true
+		end
+		local chars, cut = characters(line.runs, left)
+		local marker = line.marker and characters({ { text = line.marker } }, 10)
+		if marker then
+			local width = MARKER_GAP
+			for _, char in ipairs(marker) do
+				width = width + char.width
+			end
+			indent = math.max(indent, width)
+		end
+		result[i] = { chars = chars, marker = marker }
+		left = left - #chars
+		if cut then
+			return result, indent, true
+		end
+	end
+	return result, indent, false
 end
 
 -- Cuts a line into rows of at most room units: first and last character of
@@ -152,14 +187,13 @@ local function addPieces(pieces, chars, first, last, row, x)
 	end
 end
 
-local function place(lines, room)
+local function place(lines, list_indent, room)
 	local pieces, row = {}, 0
 	for _, line in ipairs(lines) do
-		local chars = characters(line.runs)
-		local indent = 0
+		local chars, indent = line.chars, 0
 		if line.marker then
-			indent = LIST_INDENT
-			addPieces(pieces, characters({ { text = line.marker } }), 1, nil, row, 0)
+			indent = list_indent
+			addPieces(pieces, line.marker, 1, nil, row, 0)
 		end
 		local rows = wrap(chars, room - indent)
 		for i, range in ipairs(rows) do
@@ -174,10 +208,15 @@ end
 -- the page has is drawn smaller, down to MIN_SCALE. What does not fit even
 -- then is left out, and the last row says so.
 return function(lines, width, rows)
-	local scale = 1
+	local content, indent, cut = read(lines, math.floor(rows / MIN_SCALE))
+	local scale = cut and MIN_SCALE or 1
 	while true do
 		local room = math.floor(rows / scale + 0.001)
-		local pieces, used = place(lines, width / scale)
+		local pieces, used = place(content, indent, width / scale)
+		if cut then
+			-- Leaves a row for the dots.
+			used = math.max(used, room) + 1
+		end
 		if used <= room or scale <= MIN_SCALE then
 			local kept = {}
 			for _, piece in ipairs(pieces) do
